@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
   UnauthorizedException,
@@ -103,8 +104,9 @@ export class UsersService {
           'Password is required to delete your account',
         );
       }
+      // 403, not 401 — see AuthService.changePassword.
       if (!(await bcrypt.compare(password, user.passwordHash))) {
-        throw new UnauthorizedException('Password is incorrect');
+        throw new ForbiddenException('Password is incorrect');
       }
     }
 

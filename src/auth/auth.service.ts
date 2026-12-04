@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -206,8 +207,10 @@ export class AuthService {
       if (!dto.currentPassword) {
         throw new BadRequestException('Current password is required');
       }
+      // 403, not 401: the session is valid, the re-entered password isn't.
+      // A 401 makes the FE client refresh tokens and retry the request.
       if (!(await bcrypt.compare(dto.currentPassword, user.passwordHash))) {
-        throw new UnauthorizedException('Current password is incorrect');
+        throw new ForbiddenException('Current password is incorrect');
       }
       if (await bcrypt.compare(dto.newPassword, user.passwordHash)) {
         throw new BadRequestException(
