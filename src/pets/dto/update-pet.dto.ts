@@ -1,10 +1,13 @@
 import { PartialType } from '@nestjs/mapped-types';
-import { PetStatus } from '@prisma/client';
-import { IsEnum, IsOptional } from 'class-validator';
+import { IsIn, IsOptional } from 'class-validator';
 import { CreatePetDto } from './create-pet.dto';
+import {
+  USER_FACING_PET_STATUSES,
+  type UserFacingPetStatus,
+} from '../pet-status';
 
 export class UpdatePetDto extends PartialType(CreatePetDto) {
   @IsOptional()
-  @IsEnum(PetStatus)
-  status?: PetStatus;
+  @IsIn(USER_FACING_PET_STATUSES)
+  status?: UserFacingPetStatus;
 }
