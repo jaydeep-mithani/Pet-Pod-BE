@@ -89,4 +89,17 @@ npm run lint               # ESLint
 npx prisma migrate dev     # apply schema changes locally
 npx prisma studio          # open the DB browser
 npx prisma generate        # regenerate the client (rarely needed manually)
+npm test                   # unit tests (src/**/*.spec.ts)
+npm run test:e2e           # end-to-end API tests (test/e2e/*.e2e-spec.ts)
 ```
+
+## Tests
+
+**Unit tests** live next to the code (`src/**/*.spec.ts`) and need nothing but Node.
+
+**End-to-end tests** (`test/e2e/`) boot the real `AppModule` and drive it over HTTP with supertest: auth, account settings, email verification, password reset, pets and conversations. They need a Postgres, and they never use `.env` or your Neon databases:
+
+- **Locally**, the suite starts a throwaway Postgres 17 from the `embedded-postgres` dev dependency (no Docker or system Postgres needed), applies every migration, and deletes the cluster afterwards. The first run on a machine takes ~30s.
+- **In CI** (or to use your own server), set `TEST_DATABASE_URL` to an empty local database and the harness uses it instead. It refuses to run against any non-localhost host.
+
+Email and Cloudinary are replaced with in-memory fakes (`test/utils/test-app.ts`), so tests can read verification codes and reset links from the "sent" emails. Rate limiting is disabled in tests.
