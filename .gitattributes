@@ -1,0 +1,2 @@
+# Git hooks run under sh; CRLF would leave a stray \r on every command.
+.husky/** text eol=lf
