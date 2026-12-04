@@ -281,14 +281,20 @@ export class AuthService {
       this.config.getOrThrow<string>('JWT_REFRESH_EXPIRES_IN'),
     );
 
+    // A random jwtid makes every token unique. Without it, two pairs issued
+    // to the same user within one second (double-submitted login, two tabs
+    // refreshing at once) are byte-identical, and the refresh token's
+    // unique tokenHash constraint turns the second issue into a 500.
     const accessToken = await this.jwt.signAsync(payload, {
       secret: this.config.getOrThrow<string>('JWT_ACCESS_SECRET'),
       expiresIn: Math.floor(accessMs / 1000),
+      jwtid: crypto.randomUUID(),
     });
 
     const refreshToken = await this.jwt.signAsync(payload, {
       secret: this.config.getOrThrow<string>('JWT_REFRESH_SECRET'),
       expiresIn: Math.floor(refreshMs / 1000),
+      jwtid: crypto.randomUUID(),
     });
 
     const now = Date.now();
