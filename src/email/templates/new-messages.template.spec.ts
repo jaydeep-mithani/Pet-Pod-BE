@@ -63,7 +63,9 @@ describe('newMessagesTemplate', () => {
         latestBody: '<script>alert(1)</script> & <img src=x>',
       }),
     ]);
-    expect(html).not.toMatch(/<script|<img|<b>Sam/);
+    for (const raw of ['<script', '<img', '<b>Sam']) {
+      expect(html).not.toContain(raw);
+    }
     expect(html).toContain('&lt;b&gt;Sam&lt;/b&gt;');
     expect(html).toContain('Bis&quot;cuit');
     expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt; &amp;');
