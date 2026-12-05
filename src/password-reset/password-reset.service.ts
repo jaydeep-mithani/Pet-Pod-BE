@@ -160,7 +160,10 @@ export class PasswordResetService {
     }
 
     const passwordHash = await bcrypt.hash(newPassword, BCRYPT_ROUNDS);
-    const now = new Date();
+    // Floored to the second: JwtStrategy compares the JWT's iat (whole
+    // seconds) against passwordChangedAt, so millisecond precision would
+    // reject a login that lands in the same second as the reset.
+    const now = new Date(Math.floor(Date.now() / 1000) * 1000);
     let user: { id: string; email: string; name: string } | null = null;
 
     await this.prisma.$transaction(async (tx) => {
