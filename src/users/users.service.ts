@@ -19,6 +19,7 @@ const USER_PROFILE_SELECT = {
   region: true,
   country: true,
   emailVerified: true,
+  messageEmails: true,
   createdAt: true,
 } as const;
 
@@ -73,6 +74,9 @@ export class UsersService {
     if (dto.region !== undefined) data.region = dto.region?.trim() || null;
     if (dto.country !== undefined) {
       data.country = dto.country ? dto.country.toUpperCase() : null;
+    }
+    if (dto.messageEmails !== undefined) {
+      data.messageEmails = dto.messageEmails;
     }
     const user = await this.prisma.user.update({
       where: { id },

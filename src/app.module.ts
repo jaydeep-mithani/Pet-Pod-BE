@@ -14,6 +14,7 @@ import { CloudinaryModule } from './cloudinary/cloudinary.module';
 import { UploadsModule } from './uploads/uploads.module';
 import { ChatModule } from './chat/chat.module';
 import { ConversationsModule } from './conversations/conversations.module';
+import { NotificationsModule } from './notifications/notifications.module';
 
 @Module({
   imports: [
@@ -45,6 +46,7 @@ import { ConversationsModule } from './conversations/conversations.module';
     UploadsModule,
     ChatModule,
     ConversationsModule,
+    NotificationsModule,
   ],
   controllers: [HealthController],
   providers: [
