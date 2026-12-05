@@ -20,6 +20,7 @@ const USER_PROFILE_SELECT = {
   country: true,
   emailVerified: true,
   messageEmails: true,
+  role: true,
   createdAt: true,
 } as const;
 

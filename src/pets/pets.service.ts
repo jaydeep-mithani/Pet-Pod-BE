@@ -162,7 +162,8 @@ export class PetsService {
   }
 
   async remove(id: string, ownerId: string) {
-    await this.assertOwnership(id, ownerId);
+    // Owners may still delete a listing that was taken down.
+    await this.assertOwnership(id, ownerId, { allowRemoved: true });
     const photos = await this.prisma.photo.findMany({
       where: { petId: id, publicId: { not: null } },
       select: { publicId: true },
@@ -236,14 +237,25 @@ export class PetsService {
     }
   }
 
-  private async assertOwnership(petId: string, ownerId: string) {
+  private async assertOwnership(
+    petId: string,
+    ownerId: string,
+    { allowRemoved = false }: { allowRemoved?: boolean } = {},
+  ) {
     const pet = await this.prisma.pet.findUnique({
       where: { id: petId },
-      select: { ownerId: true },
+      select: { ownerId: true, status: true },
     });
     if (!pet) throw new NotFoundException('Pet not found');
     if (pet.ownerId !== ownerId) {
       throw new ForbiddenException("You don't own this pet");
+    }
+    // REMOVED = taken down by an admin (or the owner's account is gone); it
+    // must not come back by editing the status.
+    if (pet.status === 'REMOVED' && !allowRemoved) {
+      throw new ForbiddenException(
+        "This listing was taken down and can't be edited",
+      );
     }
   }
 }

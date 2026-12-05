@@ -103,8 +103,8 @@ export class MessageNotificationsService
           gt: new Date(now.getTime() - NOTIFY_WINDOW_MS),
           lte: new Date(now.getTime() - NOTIFY_DELAY_MS),
         },
-        // The conversation is read-only once the sender deletes their account.
-        sender: { deletedAt: null },
+        // The conversation is read-only once the sender's account is gone.
+        sender: { deletedAt: null, suspendedAt: null },
       },
       orderBy: { createdAt: 'asc' },
       take: BATCH_LIMIT,
@@ -157,11 +157,31 @@ export class MessageNotificationsService
       where: {
         id: { in: [...byRecipient.keys()] },
         deletedAt: null,
+        suspendedAt: null,
         emailVerified: true,
         messageEmails: true,
       },
       select: { id: true, email: true, name: true },
     });
+
+    // A block either way ends the conversation, including for messages sent
+    // before it.
+    const recipientIds = recipients.map((r) => r.id);
+    const blocks = await this.prisma.block.findMany({
+      where: {
+        OR: [
+          { blockerId: { in: recipientIds } },
+          { blockedId: { in: recipientIds } },
+        ],
+      },
+      select: { blockerId: true, blockedId: true },
+    });
+    const blockedPairs = new Set(
+      blocks.flatMap((b) => [
+        `${b.blockerId}:${b.blockedId}`,
+        `${b.blockedId}:${b.blockerId}`,
+      ]),
+    );
 
     // Conversations already covered by a recent email the recipient hasn't
     // read yet: one email per unread streak, not one per message.
@@ -187,6 +207,7 @@ export class MessageNotificationsService
       const threads: Thread[] = [];
       for (const [key, thread] of byRecipient.get(recipient.id) ?? []) {
         if (coveredKeys.has(key)) continue;
+        if (blockedPairs.has(`${recipient.id}:${thread.senderId}`)) continue;
         // Claim before sending so concurrent sweeps can't both email, and so
         // anything read or delivered in the meantime drops out.
         const { count } = await this.prisma.message.updateMany({

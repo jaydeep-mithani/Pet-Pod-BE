@@ -34,11 +34,14 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
         email: true,
         passwordChangedAt: true,
         deletedAt: true,
+        suspendedAt: true,
       },
     });
     // Anonymize-deleted accounts keep their row (so conversations survive for
     // the other side) but must never authenticate again.
-    if (!user || user.deletedAt) throw new UnauthorizedException();
+    if (!user || user.deletedAt || user.suspendedAt) {
+      throw new UnauthorizedException();
+    }
 
     // Revoke access tokens issued before the last password reset.
     // RefreshToken revocation alone leaves access JWTs valid until natural

@@ -18,6 +18,7 @@ import { SignupDto } from './dto/signup.dto';
 import { LoginDto } from './dto/login.dto';
 import { ChangePasswordDto } from './dto/change-password.dto';
 import { COOKIE_REFRESH } from './auth.constants';
+import { AccountSuspendedException } from './account-suspended.exception';
 import {
   clearAuthCookies as clearAuthCookiesShared,
   setAuthCookies as setAuthCookiesShared,
@@ -163,7 +164,15 @@ export class AuthController {
       return res.redirect(this.failureRedirectUrl());
     }
 
-    const result = await this.auth.loginWithGoogle(profile);
+    let result: Awaited<ReturnType<AuthService['loginWithGoogle']>>;
+    try {
+      result = await this.auth.loginWithGoogle(profile);
+    } catch (err) {
+      if (err instanceof AccountSuspendedException) {
+        return res.redirect(this.failureRedirectUrl('suspended'));
+      }
+      throw err;
+    }
     this.setAuthCookies(res, result.tokens);
     // New users land on /welcome so they can review (or change) the avatar
     // we pulled from their Google profile. Returning users go straight home.
@@ -176,11 +185,11 @@ export class AuthController {
     return `${base}${path}`;
   }
 
-  private failureRedirectUrl(): string {
+  private failureRedirectUrl(error: 'oauth' | 'suspended' = 'oauth'): string {
     const base = this.config.get<string>('APP_URL') ?? '';
     return base
-      ? `${base.replace(/\/$/, '')}/login?error=oauth`
-      : '/login?error=oauth';
+      ? `${base.replace(/\/$/, '')}/login?error=${error}`
+      : `/login?error=${error}`;
   }
 
   // Thin delegates to the shared helpers in ./cookies (also used by
