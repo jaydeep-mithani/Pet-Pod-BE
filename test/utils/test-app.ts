@@ -109,7 +109,7 @@ export async function createTestApp(): Promise<TestApp> {
 /** Empties every table (fast, keeps the migrated schema). */
 export async function resetDatabase(prisma: PrismaService): Promise<void> {
   await prisma.$executeRawUnsafe(`
-    TRUNCATE TABLE "Message", "Conversation", "Photo", "Pet",
+    TRUNCATE TABLE "Report", "Block", "Message", "Conversation", "Photo", "Pet",
       "PasswordReset", "EmailVerification", "RefreshToken", "User"
     RESTART IDENTITY CASCADE
   `);

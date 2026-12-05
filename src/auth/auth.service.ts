@@ -14,6 +14,7 @@ import { SignupDto } from './dto/signup.dto';
 import { LoginDto } from './dto/login.dto';
 import { ChangePasswordDto } from './dto/change-password.dto';
 import { BCRYPT_ROUNDS } from './auth.constants';
+import { AccountSuspendedException } from './account-suspended.exception';
 import type { JwtPayload } from './types';
 import type { GoogleProfilePayload } from './strategies/google.strategy';
 
@@ -89,6 +90,9 @@ export class AuthService {
     if (!(await bcrypt.compare(dto.password, user.passwordHash))) {
       throw new UnauthorizedException('Invalid email or password');
     }
+    // Checked after the password so the response only tells someone who
+    // knows it.
+    if (user.suspendedAt) throw new AccountSuspendedException();
 
     const tokens = await this.issueTokens(user.id, user.email);
     return {
@@ -111,17 +115,18 @@ export class AuthService {
   ): Promise<GoogleAuthResult> {
     let user = await this.prisma.user.findUnique({
       where: { googleId: profile.googleId },
-      select: { id: true, email: true, name: true },
+      select: { id: true, email: true, name: true, suspendedAt: true },
     });
     let isNew = false;
 
     if (!user) {
       const byEmail = await this.prisma.user.findUnique({
         where: { email: profile.email },
-        select: { id: true, email: true, name: true },
+        select: { id: true, email: true, name: true, suspendedAt: true },
       });
 
       if (byEmail) {
+        if (byEmail.suspendedAt) throw new AccountSuspendedException();
         // Existing password-based account → link the Google identity.
         user = await this.prisma.user.update({
           where: { id: byEmail.id },
@@ -131,7 +136,7 @@ export class AuthService {
             emailVerified: true,
             emailVerifiedAt: new Date(),
           },
-          select: { id: true, email: true, name: true },
+          select: { id: true, email: true, name: true, suspendedAt: true },
         });
       } else {
         // Brand-new user — pre-verified, avatar pulled from Google profile.
@@ -144,14 +149,19 @@ export class AuthService {
             emailVerified: true,
             emailVerifiedAt: new Date(),
           },
-          select: { id: true, email: true, name: true },
+          select: { id: true, email: true, name: true, suspendedAt: true },
         });
         isNew = true;
       }
     }
+    if (user.suspendedAt) throw new AccountSuspendedException();
 
     const tokens = await this.issueTokens(user.id, user.email);
-    return { user, tokens, isNew };
+    return {
+      user: { id: user.id, email: user.email, name: user.name },
+      tokens,
+      isNew,
+    };
   }
 
   async refresh(
@@ -179,9 +189,9 @@ export class AuthService {
 
     const user = await this.prisma.user.findUniqueOrThrow({
       where: { id: userId },
-      select: { id: true, email: true, deletedAt: true },
+      select: { id: true, email: true, deletedAt: true, suspendedAt: true },
     });
-    if (user.deletedAt) {
+    if (user.deletedAt || user.suspendedAt) {
       throw new UnauthorizedException('Refresh token is invalid');
     }
     return this.issueTokens(user.id, user.email);

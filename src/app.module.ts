@@ -15,6 +15,9 @@ import { UploadsModule } from './uploads/uploads.module';
 import { ChatModule } from './chat/chat.module';
 import { ConversationsModule } from './conversations/conversations.module';
 import { NotificationsModule } from './notifications/notifications.module';
+import { BlocksModule } from './blocks/blocks.module';
+import { ReportsModule } from './reports/reports.module';
+import { AdminModule } from './admin/admin.module';
 
 @Module({
   imports: [
@@ -47,6 +50,9 @@ import { NotificationsModule } from './notifications/notifications.module';
     ChatModule,
     ConversationsModule,
     NotificationsModule,
+    BlocksModule,
+    ReportsModule,
+    AdminModule,
   ],
   controllers: [HealthController],
   providers: [
