@@ -2,6 +2,8 @@ import request from 'supertest';
 import { createTestApp, resetDatabase, type TestApp } from '../utils/test-app';
 import { PET, createPet, verifiedUser, type Session } from '../utils/users';
 
+type Page = { items: { name: string }[]; nextCursor: string | null };
+
 describe('Pets', () => {
   let t: TestApp;
   let owner: Session;
@@ -63,8 +65,16 @@ describe('Pets', () => {
     beforeAll(async () => {
       await t.prisma.pet.deleteMany({ where: { ownerId: owner.id } });
       await createPet(owner, { name: 'Dog in Austin' });
-      await createPet(owner, { name: 'Cat in Austin', species: 'CAT' });
-      await createPet(owner, { name: 'Dog in Denver', city: 'Denver' });
+      await createPet(owner, {
+        name: 'Cat in Austin',
+        species: 'CAT',
+        size: 'SMALL',
+      });
+      await createPet(owner, {
+        name: 'Dog in Denver',
+        city: 'Denver',
+        size: 'LARGE',
+      });
       const adopted = await createPet(owner, { name: 'Adopted dog' });
       await owner.agent
         .patch(`/pets/${adopted.id}`)
@@ -73,7 +83,7 @@ describe('Pets', () => {
     });
 
     const names = (res: request.Response) =>
-      (res.body as { name: string }[]).map((p) => p.name).sort();
+      (res.body as Page).items.map((p) => p.name).sort();
 
     it('lists AVAILABLE pets by default', async () => {
       const res = await browse().expect(200);
@@ -84,14 +94,20 @@ describe('Pets', () => {
       ]);
     });
 
-    it('filters by species, city (case-insensitive) and status', async () => {
+    it('filters by species, size, city (case-insensitive) and status', async () => {
       expect(names(await browse({ species: 'CAT' }).expect(200))).toEqual([
         'Cat in Austin',
       ]);
-      expect(names(await browse({ city: 'aUsT' }).expect(200))).toEqual([
+      expect(names(await browse({ size: 'LARGE' }).expect(200))).toEqual([
+        'Dog in Denver',
+      ]);
+      expect(names(await browse({ city: ' aUsT ' }).expect(200))).toEqual([
         'Cat in Austin',
         'Dog in Austin',
       ]);
+      expect(
+        names(await browse({ species: 'DOG', city: 'austin' }).expect(200)),
+      ).toEqual(['Dog in Austin']);
       expect(names(await browse({ status: 'ADOPTED' }).expect(200))).toEqual([
         'Adopted dog',
       ]);
@@ -104,7 +120,103 @@ describe('Pets', () => {
     it('caps the page size', async () => {
       await browse({ limit: '51' }).expect(400);
       const res = await browse({ limit: '1' }).expect(200);
-      expect(res.body).toHaveLength(1);
+      expect((res.body as Page).items).toHaveLength(1);
+    });
+
+    it('returns no cursor on the last page', async () => {
+      const res = await browse({ limit: '3' }).expect(200);
+      expect(res.body).toMatchObject({ nextCursor: null });
+      expect((res.body as Page).items).toHaveLength(3);
+    });
+
+    it('rejects a malformed cursor', async () => {
+      await browse({ cursor: 'not-a-cursor' }).expect(400);
+    });
+  });
+
+  describe('GET /pets pagination', () => {
+    let pager: Session;
+
+    beforeAll(async () => {
+      pager = await verifiedUser(t, { name: 'Pager' });
+      const names = ['A', 'B', 'C', 'D', 'E'];
+      for (const [i, name] of names.entries()) {
+        const pet = await createPet(pager, {
+          name,
+          species: name === 'C' ? 'CAT' : 'DOG',
+        });
+        // A minute apart, so "newest first" doesn't hinge on insert timing.
+        await t.prisma.pet.update({
+          where: { id: pet.id },
+          data: { createdAt: new Date(Date.UTC(2026, 0, 1, 0, i)) },
+        });
+      }
+    });
+
+    /** Follows nextCursor until the end and returns each page's names. */
+    async function walk(query: Record<string, string>) {
+      const pages: string[][] = [];
+      let cursor: string | null = null;
+      do {
+        const res = await request(t.http)
+          .get('/pets')
+          .query({ ownerId: pager.id, ...query, ...(cursor ? { cursor } : {}) })
+          .expect(200);
+        const page = res.body as Page;
+        pages.push(page.items.map((p) => p.name));
+        cursor = page.nextCursor;
+      } while (cursor && pages.length < 10);
+      return pages;
+    }
+
+    it('pages newest first with no gaps or repeats', async () => {
+      expect(await walk({ limit: '2' })).toEqual([
+        ['E', 'D'],
+        ['C', 'B'],
+        ['A'],
+      ]);
+    });
+
+    it('keeps filters applied on later pages', async () => {
+      expect(await walk({ limit: '2', species: 'DOG' })).toEqual([
+        ['E', 'D'],
+        ['B', 'A'],
+      ]);
+    });
+
+    it('breaks createdAt ties by id', async () => {
+      await t.prisma.pet.updateMany({
+        where: { ownerId: pager.id },
+        data: { createdAt: new Date(Date.UTC(2026, 0, 2)) },
+      });
+      const pages = await walk({ limit: '2' });
+      expect(pages.map((p) => p.length)).toEqual([2, 2, 1]);
+      expect(pages.flat().sort()).toEqual(['A', 'B', 'C', 'D', 'E']);
+    });
+
+    it('still works after the last pet on a page is adopted', async () => {
+      const first = (
+        await request(t.http)
+          .get('/pets')
+          .query({ ownerId: pager.id, limit: '2' })
+          .expect(200)
+      ).body as Page;
+      const lastOnPage = await t.prisma.pet.findFirstOrThrow({
+        where: { ownerId: pager.id, name: first.items[1].name },
+      });
+      await t.prisma.pet.update({
+        where: { id: lastOnPage.id },
+        data: { status: 'ADOPTED' },
+      });
+
+      const next = (
+        await request(t.http)
+          .get('/pets')
+          .query({ ownerId: pager.id, limit: '2', cursor: first.nextCursor })
+          .expect(200)
+      ).body as Page;
+      expect(next.items).toHaveLength(2);
+      expect(next.items.map((p) => p.name)).not.toContain(first.items[0].name);
     });
   });
 
@@ -143,9 +255,8 @@ describe('Pets', () => {
       });
       await request(t.http).get(`/pets/${pet.id}`).expect(404);
       const res = await browse().expect(200);
-      expect((res.body as { id: string }[]).map((p) => p.id)).not.toContain(
-        pet.id,
-      );
+      const { items } = res.body as { items: { id: string }[] };
+      expect(items.map((p) => p.id)).not.toContain(pet.id);
     });
 
     it('GET /pets/mine lists all of the owner’s listings', async () => {
