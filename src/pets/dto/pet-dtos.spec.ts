@@ -30,6 +30,17 @@ describe('pet DTOs: system-only REMOVED status', () => {
     ]);
   });
 
+  it('validates the size filter and trims the city', async () => {
+    expect(await errorsFor(ListPetsQuery, { size: 'LARGE' })).toEqual([]);
+    expect(await errorsFor(ListPetsQuery, { size: 'HUGE' })).toEqual(['size']);
+    expect(plainToInstance(ListPetsQuery, { city: '  Austin ' }).city).toBe(
+      'Austin',
+    );
+    expect(await errorsFor(ListPetsQuery, { city: 'x'.repeat(101) })).toEqual([
+      'city',
+    ]);
+  });
+
   it('coerces and bounds the page size', async () => {
     expect(await errorsFor(ListPetsQuery, { limit: '24' })).toEqual([]);
     expect(await errorsFor(ListPetsQuery, { limit: '0' })).toEqual(['limit']);

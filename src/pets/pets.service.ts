@@ -10,6 +10,7 @@ import { CreatePetDto } from './dto/create-pet.dto';
 import { UpdatePetDto } from './dto/update-pet.dto';
 import { AddPhotoDto } from './dto/add-photo.dto';
 import { ListPetsQuery } from './dto/list-pets.query';
+import { decodePetCursor, encodePetCursor } from './pet-cursor';
 
 const PET_LIST_SELECT = {
   id: true,
@@ -72,20 +73,40 @@ export class PetsService {
     private readonly cloudinary: CloudinaryService,
   ) {}
 
-  list(query: ListPetsQuery) {
-    return this.prisma.pet.findMany({
+  async list(query: ListPetsQuery) {
+    const limit = query.limit ?? 24;
+    const after = query.cursor ? decodePetCursor(query.cursor) : null;
+
+    // One extra row tells us whether another page exists without a COUNT.
+    const rows = await this.prisma.pet.findMany({
       where: {
         status: query.status ?? 'AVAILABLE',
         species: query.species,
+        size: query.size,
         ownerId: query.ownerId,
         ...(query.city
           ? { city: { contains: query.city, mode: 'insensitive' } }
           : {}),
+        ...(after
+          ? {
+              OR: [
+                { createdAt: { lt: after.createdAt } },
+                { createdAt: after.createdAt, id: { lt: after.id } },
+              ],
+            }
+          : {}),
       },
-      orderBy: { createdAt: 'desc' },
-      take: query.limit ?? 24,
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: limit + 1,
       select: PET_LIST_SELECT,
     });
+
+    const items = rows.slice(0, limit);
+    const last = items.at(-1);
+    return {
+      items,
+      nextCursor: rows.length > limit && last ? encodePetCursor(last) : null,
+    };
   }
 
   listOwnedBy(ownerId: string) {

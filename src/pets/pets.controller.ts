@@ -28,7 +28,12 @@ import { ListPetsQuery } from './dto/list-pets.query';
 export class PetsController {
   constructor(private readonly pets: PetsService) {}
 
-  @ApiOperation({ summary: 'Public listing with filters and pagination.' })
+  @ApiOperation({
+    summary: 'Public listing with filters and cursor pagination.',
+    description:
+      'Returns { items, nextCursor }, newest first. Pass nextCursor back as ' +
+      '`cursor` (with the same filters) for the next page; it is null on the last page.',
+  })
   @Get()
   list(@Query() query: ListPetsQuery) {
     return this.pets.list(query);
