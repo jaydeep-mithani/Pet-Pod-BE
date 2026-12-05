@@ -1,4 +1,5 @@
 import {
+  IsBoolean,
   IsOptional,
   IsString,
   IsUrl,
@@ -38,4 +39,9 @@ export class UpdateMeDto {
   @IsString()
   @Length(2, 2)
   country?: string | null;
+
+  /** Email me about chat messages that reach none of my devices. */
+  @IsOptional()
+  @IsBoolean()
+  messageEmails?: boolean;
 }
