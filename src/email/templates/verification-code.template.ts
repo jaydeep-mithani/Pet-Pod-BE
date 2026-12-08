@@ -1,3 +1,5 @@
+import { escapeHtml } from './layout';
+
 interface VerificationCodeTemplateArgs {
   name: string;
   code: string;
@@ -96,13 +98,4 @@ export function verificationCodeTemplate({
 `;
 
   return { subject, html };
-}
-
-function escapeHtml(input: string): string {
-  return input
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
 }

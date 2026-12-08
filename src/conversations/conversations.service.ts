@@ -4,6 +4,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
+import { BlocksService } from '../blocks/blocks.service';
 import { PrismaService } from '../prisma/prisma.service';
 
 const USER_SUMMARY = {
@@ -59,20 +60,53 @@ export type MessageRecord = Prisma.MessageGetPayload<{
   select: typeof MESSAGE_SELECT;
 }>;
 
+const BLOCKED = 'BLOCKED';
+
 @Injectable()
 export class ConversationsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly blocks: BlocksService,
+  ) {}
 
   async createOrGet(adopterId: string, petId: string) {
     const pet = await this.prisma.pet.findUnique({
       where: { id: petId },
-      select: { id: true, ownerId: true },
+      select: {
+        id: true,
+        ownerId: true,
+        status: true,
+        owner: { select: { deletedAt: true, suspendedAt: true } },
+      },
     });
-    if (!pet) throw new NotFoundException('Pet not found');
+    // Taken-down listings and deleted owners can't start new conversations —
+    // existing ones stay readable, but there's nobody on the other end.
+    if (
+      !pet ||
+      pet.status === 'REMOVED' ||
+      pet.owner.deletedAt ||
+      pet.owner.suspendedAt
+    ) {
+      throw new NotFoundException('Pet not found');
+    }
     if (pet.ownerId === adopterId) {
       throw new ForbiddenException(
         "You can't message yourself about your own pet",
       );
+    }
+
+    // An existing thread always opens (it shows why replying is off); a
+    // block only stops new ones.
+    const existing = await this.prisma.conversation.findUnique({
+      where: { petId_adopterId: { petId, adopterId } },
+      select: CONVERSATION_SELECT,
+    });
+    if (existing) return existing;
+    if (await this.blocks.blockedEitherWay(adopterId, pet.ownerId)) {
+      throw new ForbiddenException({
+        message: "You can't message this person.",
+        code: BLOCKED,
+      });
     }
 
     return this.prisma.conversation.upsert({
@@ -185,7 +219,25 @@ export class ConversationsService {
     if (conv.ownerId !== userId && conv.adopterId !== userId) {
       throw new ForbiddenException("You're not part of this conversation");
     }
-    return conv;
+    const counterpartId =
+      conv.ownerId === userId ? conv.adopterId : conv.ownerId;
+    const [counterpart, block] = await Promise.all([
+      this.prisma.user.findUnique({
+        where: { id: counterpartId },
+        select: { deletedAt: true, suspendedAt: true },
+      }),
+      this.blocks.state(userId, counterpartId),
+    ]);
+    return {
+      ...conv,
+      // Whether the composer should be shown, and why not if it isn't.
+      canMessage:
+        !counterpart?.deletedAt &&
+        !counterpart?.suspendedAt &&
+        !block.blockedByMe &&
+        !block.blockedMe,
+      blockedByMe: block.blockedByMe,
+    };
   }
 
   async listMessages(
@@ -225,6 +277,41 @@ export class ConversationsService {
     adopterId: string;
   }> {
     const conv = await this.assertParticipant(conversationId, userId);
+
+    // The thread stays readable after the other side deletes their account,
+    // but new messages would go to nobody — block them with a clear error.
+    const counterpartId =
+      conv.ownerId === userId ? conv.adopterId : conv.ownerId;
+    const [counterpart, block] = await Promise.all([
+      this.prisma.user.findUnique({
+        where: { id: counterpartId },
+        select: { deletedAt: true, suspendedAt: true },
+      }),
+      this.blocks.state(userId, counterpartId),
+    ]);
+    if (counterpart?.deletedAt) {
+      throw new ForbiddenException(
+        'This person has deleted their account, so the conversation is read-only',
+      );
+    }
+    if (counterpart?.suspendedAt) {
+      throw new ForbiddenException(
+        "This person's account is no longer active, so the conversation is read-only",
+      );
+    }
+    if (block.blockedByMe) {
+      throw new ForbiddenException({
+        message: 'You blocked this person. Unblock them to send messages.',
+        code: BLOCKED,
+      });
+    }
+    if (block.blockedMe) {
+      throw new ForbiddenException({
+        message: "You can't reply to this conversation.",
+        code: BLOCKED,
+      });
+    }
+
     const [message] = await this.prisma.$transaction([
       this.prisma.message.create({
         data: { conversationId, senderId: userId, body },

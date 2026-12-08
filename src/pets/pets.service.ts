@@ -10,6 +10,7 @@ import { CreatePetDto } from './dto/create-pet.dto';
 import { UpdatePetDto } from './dto/update-pet.dto';
 import { AddPhotoDto } from './dto/add-photo.dto';
 import { ListPetsQuery } from './dto/list-pets.query';
+import { decodePetCursor, encodePetCursor } from './pet-cursor';
 
 const PET_LIST_SELECT = {
   id: true,
@@ -72,20 +73,40 @@ export class PetsService {
     private readonly cloudinary: CloudinaryService,
   ) {}
 
-  list(query: ListPetsQuery) {
-    return this.prisma.pet.findMany({
+  async list(query: ListPetsQuery) {
+    const limit = query.limit ?? 24;
+    const after = query.cursor ? decodePetCursor(query.cursor) : null;
+
+    // One extra row tells us whether another page exists without a COUNT.
+    const rows = await this.prisma.pet.findMany({
       where: {
         status: query.status ?? 'AVAILABLE',
         species: query.species,
+        size: query.size,
         ownerId: query.ownerId,
         ...(query.city
           ? { city: { contains: query.city, mode: 'insensitive' } }
           : {}),
+        ...(after
+          ? {
+              OR: [
+                { createdAt: { lt: after.createdAt } },
+                { createdAt: after.createdAt, id: { lt: after.id } },
+              ],
+            }
+          : {}),
       },
-      orderBy: { createdAt: 'desc' },
-      take: query.limit ?? 24,
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: limit + 1,
       select: PET_LIST_SELECT,
     });
+
+    const items = rows.slice(0, limit);
+    const last = items.at(-1);
+    return {
+      items,
+      nextCursor: rows.length > limit && last ? encodePetCursor(last) : null,
+    };
   }
 
   listOwnedBy(ownerId: string) {
@@ -101,7 +122,11 @@ export class PetsService {
       where: { id },
       select: PET_DETAIL_SELECT,
     });
-    if (!pet) throw new NotFoundException('Pet not found');
+    // REMOVED listings are tombstones kept only so conversations survive
+    // (e.g. after the owner deleted their account) — never serve them.
+    if (!pet || pet.status === 'REMOVED') {
+      throw new NotFoundException('Pet not found');
+    }
     return pet;
   }
 
@@ -137,7 +162,8 @@ export class PetsService {
   }
 
   async remove(id: string, ownerId: string) {
-    await this.assertOwnership(id, ownerId);
+    // Owners may still delete a listing that was taken down.
+    await this.assertOwnership(id, ownerId, { allowRemoved: true });
     const photos = await this.prisma.photo.findMany({
       where: { petId: id, publicId: { not: null } },
       select: { publicId: true },
@@ -211,14 +237,25 @@ export class PetsService {
     }
   }
 
-  private async assertOwnership(petId: string, ownerId: string) {
+  private async assertOwnership(
+    petId: string,
+    ownerId: string,
+    { allowRemoved = false }: { allowRemoved?: boolean } = {},
+  ) {
     const pet = await this.prisma.pet.findUnique({
       where: { id: petId },
-      select: { ownerId: true },
+      select: { ownerId: true, status: true },
     });
     if (!pet) throw new NotFoundException('Pet not found');
     if (pet.ownerId !== ownerId) {
       throw new ForbiddenException("You don't own this pet");
+    }
+    // REMOVED = taken down by an admin (or the owner's account is gone); it
+    // must not come back by editing the status.
+    if (pet.status === 'REMOVED' && !allowRemoved) {
+      throw new ForbiddenException(
+        "This listing was taken down and can't be edited",
+      );
     }
   }
 }

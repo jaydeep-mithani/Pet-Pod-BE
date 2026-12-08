@@ -1,6 +1,22 @@
-import { PetSpecies, PetStatus } from '@prisma/client';
-import { Type } from 'class-transformer';
-import { IsEnum, IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
+import { PetSize, PetSpecies } from '@prisma/client';
+import { Transform, Type, type TransformFnParams } from 'class-transformer';
+import {
+  IsEnum,
+  IsIn,
+  IsInt,
+  IsOptional,
+  IsString,
+  Max,
+  MaxLength,
+  Min,
+} from 'class-validator';
+import {
+  USER_FACING_PET_STATUSES,
+  type UserFacingPetStatus,
+} from '../pet-status';
+
+const trim = ({ value }: TransformFnParams): unknown =>
+  typeof value === 'string' ? value.trim() : value;
 
 export class ListPetsQuery {
   @IsOptional()
@@ -8,11 +24,20 @@ export class ListPetsQuery {
   species?: PetSpecies;
 
   @IsOptional()
-  @IsEnum(PetStatus)
-  status?: PetStatus;
+  @IsEnum(PetSize)
+  size?: PetSize;
 
+  // Public browse filter: REMOVED listings are tombstones of deleted
+  // accounts and must never be listable.
   @IsOptional()
+  @IsIn(USER_FACING_PET_STATUSES)
+  status?: UserFacingPetStatus;
+
+  // Partial, case-insensitive match. Blank after trimming means "any city".
+  @IsOptional()
+  @Transform(trim)
   @IsString()
+  @MaxLength(100)
   city?: string;
 
   @IsOptional()
@@ -25,4 +50,10 @@ export class ListPetsQuery {
   @Min(1)
   @Max(50)
   limit?: number;
+
+  // Opaque: pass back the `nextCursor` from the previous page.
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  cursor?: string;
 }

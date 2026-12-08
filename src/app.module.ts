@@ -14,10 +14,19 @@ import { CloudinaryModule } from './cloudinary/cloudinary.module';
 import { UploadsModule } from './uploads/uploads.module';
 import { ChatModule } from './chat/chat.module';
 import { ConversationsModule } from './conversations/conversations.module';
+import { NotificationsModule } from './notifications/notifications.module';
+import { BlocksModule } from './blocks/blocks.module';
+import { ReportsModule } from './reports/reports.module';
+import { AdminModule } from './admin/admin.module';
 
 @Module({
   imports: [
-    ConfigModule.forRoot({ isGlobal: true }),
+    // Tests never read .env: it points at a real (dev) database. The e2e
+    // harness provides every variable through process.env instead.
+    ConfigModule.forRoot({
+      isGlobal: true,
+      ignoreEnvFile: process.env.NODE_ENV === 'test',
+    }),
     // Default per-IP throttler. Individual controllers opt into stricter
     // limits via @Throttle() (e.g. password-reset endpoints). The default
     // here exists so any future endpoint without an explicit limit still
@@ -40,12 +49,18 @@ import { ConversationsModule } from './conversations/conversations.module';
     UploadsModule,
     ChatModule,
     ConversationsModule,
+    NotificationsModule,
+    BlocksModule,
+    ReportsModule,
+    AdminModule,
   ],
   controllers: [HealthController],
   providers: [
     // Global IP-scoped throttling. Endpoints with @Throttle({ ... }) tighten
-    // these defaults; @SkipThrottle() opts out where needed.
-    { provide: APP_GUARD, useClass: ThrottlerGuard },
+    // these defaults; @SkipThrottle() opts out where needed. Registered via
+    // useExisting so tests can swap it with overrideGuard(ThrottlerGuard).
+    ThrottlerGuard,
+    { provide: APP_GUARD, useExisting: ThrottlerGuard },
   ],
 })
 export class AppModule {}

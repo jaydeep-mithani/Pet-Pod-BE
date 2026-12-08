@@ -1,1 +1,5 @@
+# Fast checks on every commit (~15-25s); the full CI mirror runs on push.
+# Skip once with: git commit --no-verify
 npx lint-staged
+npm run typecheck
+npm test

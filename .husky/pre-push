@@ -1,0 +1,3 @@
+# Run exactly what CI runs before anything leaves the machine.
+# Skip once with: git push --no-verify
+npm run ci

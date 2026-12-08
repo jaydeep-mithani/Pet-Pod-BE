@@ -113,6 +113,11 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     this.logger.debug(`Disconnected ${userId}`);
   }
 
+  /** Whether the user has a signed-in tab connected to this instance. */
+  isOnline(userId: string): boolean {
+    return (this.userSockets.get(userId)?.size ?? 0) > 0;
+  }
+
   /** Snapshot of currently-online users — useful for a client just connecting. */
   @SubscribeMessage('presence:request')
   handlePresenceRequest(@ConnectedSocket() socket: Socket) {

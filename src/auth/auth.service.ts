@@ -1,5 +1,7 @@
 import {
+  BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -10,7 +12,9 @@ import * as crypto from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { SignupDto } from './dto/signup.dto';
 import { LoginDto } from './dto/login.dto';
+import { ChangePasswordDto } from './dto/change-password.dto';
 import { BCRYPT_ROUNDS } from './auth.constants';
+import { AccountSuspendedException } from './account-suspended.exception';
 import type { JwtPayload } from './types';
 import type { GoogleProfilePayload } from './strategies/google.strategy';
 
@@ -68,7 +72,9 @@ export class AuthService {
     const user = await this.prisma.user.findUnique({
       where: { email: dto.email.toLowerCase() },
     });
-    if (!user) {
+    // Deleted (anonymized) accounts get the same generic error so the
+    // response doesn't reveal that the address once had an account.
+    if (!user || user.deletedAt) {
       throw new UnauthorizedException('Invalid email or password');
     }
     // No password on the account means the user signed up via Google. Use a
@@ -84,6 +90,9 @@ export class AuthService {
     if (!(await bcrypt.compare(dto.password, user.passwordHash))) {
       throw new UnauthorizedException('Invalid email or password');
     }
+    // Checked after the password so the response only tells someone who
+    // knows it.
+    if (user.suspendedAt) throw new AccountSuspendedException();
 
     const tokens = await this.issueTokens(user.id, user.email);
     return {
@@ -106,17 +115,18 @@ export class AuthService {
   ): Promise<GoogleAuthResult> {
     let user = await this.prisma.user.findUnique({
       where: { googleId: profile.googleId },
-      select: { id: true, email: true, name: true },
+      select: { id: true, email: true, name: true, suspendedAt: true },
     });
     let isNew = false;
 
     if (!user) {
       const byEmail = await this.prisma.user.findUnique({
         where: { email: profile.email },
-        select: { id: true, email: true, name: true },
+        select: { id: true, email: true, name: true, suspendedAt: true },
       });
 
       if (byEmail) {
+        if (byEmail.suspendedAt) throw new AccountSuspendedException();
         // Existing password-based account → link the Google identity.
         user = await this.prisma.user.update({
           where: { id: byEmail.id },
@@ -126,7 +136,7 @@ export class AuthService {
             emailVerified: true,
             emailVerifiedAt: new Date(),
           },
-          select: { id: true, email: true, name: true },
+          select: { id: true, email: true, name: true, suspendedAt: true },
         });
       } else {
         // Brand-new user — pre-verified, avatar pulled from Google profile.
@@ -139,14 +149,19 @@ export class AuthService {
             emailVerified: true,
             emailVerifiedAt: new Date(),
           },
-          select: { id: true, email: true, name: true },
+          select: { id: true, email: true, name: true, suspendedAt: true },
         });
         isNew = true;
       }
     }
+    if (user.suspendedAt) throw new AccountSuspendedException();
 
     const tokens = await this.issueTokens(user.id, user.email);
-    return { user, tokens, isNew };
+    return {
+      user: { id: user.id, email: user.email, name: user.name },
+      tokens,
+      isNew,
+    };
   }
 
   async refresh(
@@ -174,9 +189,87 @@ export class AuthService {
 
     const user = await this.prisma.user.findUniqueOrThrow({
       where: { id: userId },
-      select: { id: true, email: true },
+      select: { id: true, email: true, deletedAt: true, suspendedAt: true },
     });
+    if (user.deletedAt || user.suspendedAt) {
+      throw new UnauthorizedException('Refresh token is invalid');
+    }
     return this.issueTokens(user.id, user.email);
+  }
+
+  /**
+   * Change the password — or set a first one for Google-only accounts
+   * (passwordHash null). Signs out every other device: all refresh tokens are
+   * revoked and the passwordChangedAt bump invalidates outstanding access
+   * JWTs. The caller gets a fresh token pair so THIS session stays alive.
+   */
+  async changePassword(
+    userId: string,
+    dto: ChangePasswordDto,
+  ): Promise<TokenPair> {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, email: true, passwordHash: true, deletedAt: true },
+    });
+    if (!user || user.deletedAt) throw new UnauthorizedException();
+
+    if (user.passwordHash) {
+      if (!dto.currentPassword) {
+        throw new BadRequestException('Current password is required');
+      }
+      // 403, not 401: the session is valid, the re-entered password isn't.
+      // A 401 makes the FE client refresh tokens and retry the request.
+      if (!(await bcrypt.compare(dto.currentPassword, user.passwordHash))) {
+        throw new ForbiddenException('Current password is incorrect');
+      }
+      if (await bcrypt.compare(dto.newPassword, user.passwordHash)) {
+        throw new BadRequestException(
+          'New password must be different from the current one',
+        );
+      }
+    }
+
+    const passwordHash = await bcrypt.hash(dto.newPassword, BCRYPT_ROUNDS);
+    // Floored to the second: JwtStrategy compares the JWT's iat (whole
+    // seconds) against this timestamp, so millisecond precision would
+    // out-date the very token pair we issue below within the same second.
+    const changedAt = new Date(Math.floor(Date.now() / 1000) * 1000);
+
+    await this.prisma.$transaction([
+      this.prisma.user.update({
+        where: { id: userId },
+        data: { passwordHash, passwordChangedAt: changedAt },
+      }),
+      this.prisma.refreshToken.updateMany({
+        where: { userId, revokedAt: null },
+        data: { revokedAt: new Date() },
+      }),
+    ]);
+
+    return this.issueTokens(user.id, user.email);
+  }
+
+  /**
+   * Sign out every session except the one presenting this refresh token.
+   * Without a presented token (cookie missing), everything is revoked and the
+   * current session survives only until its access token expires.
+   */
+  async logoutAllOthers(
+    userId: string,
+    presentedRefreshToken: string | undefined,
+  ): Promise<number> {
+    const keepHash = presentedRefreshToken
+      ? this.hashToken(presentedRefreshToken)
+      : undefined;
+    const result = await this.prisma.refreshToken.updateMany({
+      where: {
+        userId,
+        revokedAt: null,
+        ...(keepHash ? { NOT: { tokenHash: keepHash } } : {}),
+      },
+      data: { revokedAt: new Date() },
+    });
+    return result.count;
   }
 
   async logout(userId: string, presentedRefreshToken: string | undefined) {
@@ -198,14 +291,20 @@ export class AuthService {
       this.config.getOrThrow<string>('JWT_REFRESH_EXPIRES_IN'),
     );
 
+    // A random jwtid makes every token unique. Without it, two pairs issued
+    // to the same user within one second (double-submitted login, two tabs
+    // refreshing at once) are byte-identical, and the refresh token's
+    // unique tokenHash constraint turns the second issue into a 500.
     const accessToken = await this.jwt.signAsync(payload, {
       secret: this.config.getOrThrow<string>('JWT_ACCESS_SECRET'),
       expiresIn: Math.floor(accessMs / 1000),
+      jwtid: crypto.randomUUID(),
     });
 
     const refreshToken = await this.jwt.signAsync(payload, {
       secret: this.config.getOrThrow<string>('JWT_REFRESH_SECRET'),
       expiresIn: Math.floor(refreshMs / 1000),
+      jwtid: crypto.randomUUID(),
     });
 
     const now = Date.now();
