@@ -26,12 +26,17 @@ describe('baseCookieOptions', () => {
 
 describe('setAuthCookies / clearAuthCookies', () => {
   const fakeResponse = () => {
-    const res = { cookie: jest.fn(), clearCookie: jest.fn() };
-    return res as typeof res & Response;
+    const cookie = jest.fn();
+    const clearCookie = jest.fn();
+    const res = { cookie, clearCookie } as {
+      cookie: typeof cookie;
+      clearCookie: typeof clearCookie;
+    } & Response;
+    return { res, cookie, clearCookie };
   };
 
   it('scopes the refresh cookie to /auth', () => {
-    const res = fakeResponse();
+    const { res, cookie } = fakeResponse();
     const accessExpiresAt = new Date('2030-01-01T00:15:00Z');
     const refreshExpiresAt = new Date('2030-01-31T00:00:00Z');
     setAuthCookies(res, config({}), {
@@ -41,12 +46,12 @@ describe('setAuthCookies / clearAuthCookies', () => {
       refreshExpiresAt,
     });
 
-    expect(res.cookie).toHaveBeenCalledWith(
+    expect(cookie).toHaveBeenCalledWith(
       'pp_access',
       'a',
       expect.objectContaining({ path: '/', expires: accessExpiresAt }),
     );
-    expect(res.cookie).toHaveBeenCalledWith(
+    expect(cookie).toHaveBeenCalledWith(
       'pp_refresh',
       'r',
       expect.objectContaining({ path: '/auth', expires: refreshExpiresAt }),
@@ -54,13 +59,13 @@ describe('setAuthCookies / clearAuthCookies', () => {
   });
 
   it('clears both cookies on the same paths they were set on', () => {
-    const res = fakeResponse();
+    const { res, clearCookie } = fakeResponse();
     clearAuthCookies(res, config({}));
-    expect(res.clearCookie).toHaveBeenCalledWith(
+    expect(clearCookie).toHaveBeenCalledWith(
       'pp_access',
       expect.objectContaining({ path: '/' }),
     );
-    expect(res.clearCookie).toHaveBeenCalledWith(
+    expect(clearCookie).toHaveBeenCalledWith(
       'pp_refresh',
       expect.objectContaining({ path: '/auth' }),
     );
