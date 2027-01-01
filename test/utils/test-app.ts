@@ -88,7 +88,7 @@ export async function createTestApp(): Promise<TestApp> {
     .useValue(cloudinary)
     // Rate limits would make the suite flaky; they're per-IP and every
     // request here comes from 127.0.0.1.
-    .overrideGuard(ThrottlerGuard)
+    .overrideProvider(ThrottlerGuard)
     .useValue({ canActivate: () => true })
     .compile();
 

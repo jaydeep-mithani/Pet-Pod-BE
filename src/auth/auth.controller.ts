@@ -12,6 +12,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ApiCookieAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
 import { AuthService, type TokenPair } from './auth.service';
 import { SignupDto } from './dto/signup.dto';
@@ -40,6 +41,8 @@ export class AuthController {
   ) {}
 
   @ApiOperation({ summary: 'Create a new account and set auth cookies.' })
+  // Per-IP limit to slow automated spam signups (mirrors password reset).
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @Post('signup')
   @HttpCode(HttpStatus.CREATED)
   async signup(
@@ -52,6 +55,8 @@ export class AuthController {
   }
 
   @ApiOperation({ summary: 'Exchange credentials for auth cookies.' })
+  // Per-IP limit to slow credential-stuffing / brute-force attempts.
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @Post('login')
   @HttpCode(HttpStatus.OK)
   async login(
